@@ -1,0 +1,7 @@
+dist/
+external/
+aviutl2_sdk/
+*.obj
+*.lib
+*.exp
+*.pdb

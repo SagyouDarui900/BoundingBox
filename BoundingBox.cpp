@@ -4,6 +4,8 @@
 #include <windows.h>
 
 #include <algorithm>
+#include <climits>
+#include <cmath>
 #include <cstdint>
 #include <cstring>
 
@@ -85,29 +87,38 @@ inline void apply_box_pixel(PIXEL_RGBA& pixel, const PIXEL_RGBA& box_pixel, bool
 }
 
 int get_int_value(SCRIPT_MODULE_PARAM* param, int index) {
-    auto type = param->get_param_type ? param->get_param_type(index) : PARAM_TYPE::NONE;
+    const auto type = param->get_param_type ? param->get_param_type(index) : PARAM_TYPE::NONE;
     if (type == PARAM_TYPE::BOOLEAN) {
         return param->get_param_boolean(index) ? 1 : 0;
     }
-    int v = param->get_param_int(index);
-    if (v == 0) {
-        double dv = param->get_param_double(index);
-        if (dv != 0.0) {
-            v = static_cast<int>(dv + 0.5);
+    if (type == PARAM_TYPE::NUMBER) {
+        // Lua の数値は double で渡る場合があるため、四捨五入して整数化する
+        const double dv = param->get_param_double(index);
+        if (!std::isfinite(dv)) {
+            return 0;
         }
+        const long long v = std::llround(dv);
+        return static_cast<int>(std::clamp(v, static_cast<long long>(INT_MIN), static_cast<long long>(INT_MAX)));
     }
-    return v;
+    return param->get_param_int(index);
 }
 
 bool get_bool_value(SCRIPT_MODULE_PARAM* param, int index) {
-    auto type = param->get_param_type ? param->get_param_type(index) : PARAM_TYPE::NONE;
+    const auto type = param->get_param_type ? param->get_param_type(index) : PARAM_TYPE::NONE;
     if (type == PARAM_TYPE::BOOLEAN) {
         return param->get_param_boolean(index);
     }
     return get_int_value(param, index) != 0;
 }
 
+inline PIXEL_RGBA* row_ptr(PIXEL_RGBA* pixels, int width, int y) {
+    return pixels + static_cast<size_t>(y) * static_cast<size_t>(width);
+}
+
 void bounding_box(SCRIPT_MODULE_PARAM* param) {
+    if (!param || !param->get_param_num || !param->get_param_data || !param->set_error) {
+        return;
+    }
     if (param->get_param_num() != 13) {
         param->set_error("bounding_box expects 13 arguments");
         return;
@@ -117,7 +128,6 @@ void bounding_box(SCRIPT_MODULE_PARAM* param) {
     const int width = get_int_value(param, 1);
     const int height = get_int_value(param, 2);
     const int threshold = std::clamp(get_int_value(param, 3), 0, 255);
-    const int line_width = std::max(0, get_int_value(param, 4));
     const int opacity = std::clamp(get_int_value(param, 5), 0, 255);
     const bool fill = get_bool_value(param, 6);
     const bool text_front = get_bool_value(param, 7);
@@ -127,60 +137,49 @@ void bounding_box(SCRIPT_MODULE_PARAM* param) {
     const uint8_t g = static_cast<uint8_t>(std::clamp(get_int_value(param, 11), 0, 255));
     const uint8_t b = static_cast<uint8_t>(std::clamp(get_int_value(param, 12), 0, 255));
 
-    if (!pixels || width <= 0 || height <= 0) {
+    // バッファサイズは SDK から取得できないため、異常な寸法はここで弾く
+    constexpr int kMaxSide = 32768;
+    constexpr int64_t kMaxPixels = int64_t{1} << 28;
+    if (!pixels || width <= 0 || height <= 0 || width > kMaxSide || height > kMaxSide ||
+        static_cast<int64_t>(width) * height > kMaxPixels) {
         param->set_error("invalid image data or image size");
         return;
     }
 
-    // 1. 外接矩形の検出
+    // 枠線が画像の長辺以上あっても見た目は変わらないため、ここで上限を付ける
+    const int line_width = std::clamp(get_int_value(param, 4), 0, std::max(width, height));
+
+    // 1. 外接矩形の検出（1パス）
     // 完全に透明なピクセルを除外するため最小走査しきい値を1とする
     const int scan_threshold = std::max(1, threshold);
     int top = height;
     int bottom = -1;
-
-    for (int y = 0; y < height; ++y) {
-        const PIXEL_RGBA* row = pixels + y * width;
-        for (int x = 0; x < width; ++x) {
-            if (row[x].a >= scan_threshold) {
-                top = y;
-                goto found_top;
-            }
-        }
-    }
-found_top:;
-
-    if (top == height) {
-        return;
-    }
-
-    for (int y = height - 1; y >= top; --y) {
-        const PIXEL_RGBA* row = pixels + y * width;
-        for (int x = 0; x < width; ++x) {
-            if (row[x].a >= scan_threshold) {
-                bottom = y;
-                goto found_bottom;
-            }
-        }
-    }
-found_bottom:;
-
     int left = width;
     int right = -1;
 
-    for (int y = top; y <= bottom; ++y) {
-        const PIXEL_RGBA* row = pixels + y * width;
-        for (int x = 0; x < left; ++x) {
+    for (int y = 0; y < height; ++y) {
+        const PIXEL_RGBA* row = row_ptr(pixels, width, y);
+        int row_left = -1;
+        for (int x = 0; x < width; ++x) {
             if (row[x].a >= scan_threshold) {
-                left = x;
+                row_left = x;
                 break;
             }
         }
-        for (int x = width - 1; x > right; --x) {
+        if (row_left < 0) {
+            continue;
+        }
+        int row_right = row_left;
+        for (int x = width - 1; x > row_left; --x) {
             if (row[x].a >= scan_threshold) {
-                right = x;
+                row_right = x;
                 break;
             }
         }
+        top = std::min(top, y);
+        bottom = y;
+        left = std::min(left, row_left);
+        right = std::max(right, row_right);
     }
 
     if (right < left || bottom < top) {
@@ -188,8 +187,9 @@ found_bottom:;
     }
 
     // Straight Alpha 形式のボックスピクセル
-    const uint8_t box_alpha = binary ? 255 : static_cast<uint8_t>(opacity);
-    const PIXEL_RGBA box_pixel = { r, g, b, box_alpha };
+    // 2値化時は不透明度0を透明のままにし、それ以外を完全不透明にする
+    const uint8_t box_alpha = binary ? (opacity > 0 ? 255 : 0) : static_cast<uint8_t>(opacity);
+    const PIXEL_RGBA box_pixel = box_alpha == 0 ? PIXEL_RGBA{0, 0, 0, 0} : PIXEL_RGBA{r, g, b, box_alpha};
 
     // 2. 描画処理
     const int rect_w = right - left + 1;
@@ -198,16 +198,16 @@ found_bottom:;
 
     if (only) {
         // 「ボックスのみ」: 元オブジェクトを消去して矩形のみ描画
-        std::memset(pixels, 0, sizeof(PIXEL_RGBA) * width * height);
+        std::memset(pixels, 0, sizeof(PIXEL_RGBA) * static_cast<size_t>(width) * static_cast<size_t>(height));
 
         if (fill || all_border) {
             for (int y = top; y <= bottom; ++y) {
-                PIXEL_RGBA* row = pixels + y * width + left;
+                PIXEL_RGBA* row = row_ptr(pixels, width, y) + left;
                 std::fill_n(row, rect_w, box_pixel);
             }
         } else if (line_width > 0) {
             for (int y = top; y <= bottom; ++y) {
-                PIXEL_RGBA* row = pixels + y * width;
+                PIXEL_RGBA* row = row_ptr(pixels, width, y);
                 if (y < top + line_width || y > bottom - line_width) {
                     std::fill_n(row + left, rect_w, box_pixel);
                 } else {
@@ -220,14 +220,14 @@ found_bottom:;
         // 「通常（元オブジェクトと合成）」
         if (fill || all_border) {
             for (int y = top; y <= bottom; ++y) {
-                PIXEL_RGBA* row = pixels + y * width;
+                PIXEL_RGBA* row = row_ptr(pixels, width, y);
                 for (int x = left; x <= right; ++x) {
                     apply_box_pixel(row[x], box_pixel, text_front);
                 }
             }
         } else if (line_width > 0) {
             for (int y = top; y <= bottom; ++y) {
-                PIXEL_RGBA* row = pixels + y * width;
+                PIXEL_RGBA* row = row_ptr(pixels, width, y);
                 if (y < top + line_width || y > bottom - line_width) {
                     for (int x = left; x <= right; ++x) {
                         apply_box_pixel(row[x], box_pixel, text_front);
@@ -253,7 +253,7 @@ SCRIPT_MODULE_FUNCTION functions[] = {
 };
 
 SCRIPT_MODULE_TABLE module = {
-    L"BoundingBox for AviUtl ExEdit2",
+    L"BoundingBox version 1.2 By 🈂️行",
     functions,
 };
 
