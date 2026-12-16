@@ -14,6 +14,7 @@ function Test-SdkDir {
 
 function Resolve-SdkDir {
     param([string]$Dir)
+    if (-not $Dir) { return $null }
     if (Test-SdkDir $Dir) { return $Dir }
     $nested = Join-Path $Dir "include\aviutl2_sdk"
     if (Test-SdkDir $nested) { return $nested }
