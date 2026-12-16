@@ -1,0 +1,6 @@
+*.anm2 text eol=lf
+*.cpp text eol=lf
+*.md text eol=lf
+LICENSE text eol=lf
+*.ps1 text eol=crlf
+*.mod2 binary
