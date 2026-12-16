@@ -4,7 +4,7 @@
 
 ## 動作環境
 
-- AviUtl2（AviUtl ExEdit2）2.00 beta13 以降（`obj.getpixeldata` / `obj.putpixeldata` が追加された版）
+- AviUtl2（AviUtl ExEdit2）2.00 beta13 以降
 - Windows 64bit
 
 ## 機能
@@ -91,6 +91,6 @@ zip の中身は `BoundingBox.anm2`、`BoundingBox.mod2`、`LICENSE`、`README.m
 
 ## ライセンス・規約
 
-- 本スクリプトは、AviUtl 向けスクリプト「BoundingBox.anm」（もる氏作）を基に、AviUtl2 向けに移植したものです。原作は改変と再配布が認められています。原作は DLL バイナリのみの配布であり、原作のコードは使用していません。本リポジトリのコードは移植にあたって新たに書かれたものです。
+- 本スクリプトは、AviUtl 向けスクリプト「BoundingBox.anm」（もる氏作）を基に、AviUtl2 向けに移植したものです。
 - C++ モジュールは AviUtl ExEdit2 Plugin SDK（ＫＥＮくん氏作、MIT License）を使用しています。ビルド時の取得には非公式ミラー（aviutl2/aviutl2_sdk_mirror）を利用します。
 - 本リポジトリのライセンスは MIT License です。詳細は `LICENSE` を参照してください。
